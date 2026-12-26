@@ -22,6 +22,10 @@ class Project(Base):
         cascade='all, delete-orphan',
         uselist=False,
     )
+    embeddings: Mapped[list['ProjectChunkEmbedding']] = relationship(
+        back_populates='project',
+        cascade='all, delete-orphan',
+    )
 
 
 class ProjectAnalysis(Base):
@@ -58,3 +62,4 @@ class ProjectChunkEmbedding(Base):
     model: Mapped[str] = mapped_column(String(255), nullable=False)
     dimension: Mapped[int] = mapped_column(Integer, nullable=False)
     vector: Mapped[list] = mapped_column(JSON, nullable=False)
+    project: Mapped[Project] = relationship(back_populates='embeddings')

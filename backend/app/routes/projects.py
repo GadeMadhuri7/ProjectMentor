@@ -13,8 +13,10 @@ from app.schemas import (
     ProjectAskRequest,
     ProjectAssistantRequest,
     ProjectCreate,
+    ProjectPatch,
     ProjectResponse,
     ProjectRetrievalRequest,
+    ProjectUpdate,
 )
 from app.services.assistant_service import ask_project_assistant
 from app.services.embedding_service import (
@@ -33,17 +35,86 @@ MAX_UPLOAD_BYTES = 50 * 1024 * 1024
 
 @router.get('', response_model=list[ProjectResponse])
 def list_projects(db: Session = Depends(get_db)):
-    statement = select(Project).order_by(Project.created_at.desc())
-    return db.scalars(statement).all()
+    try:
+        statement = select(Project).order_by(Project.created_at.desc())
+        return db.scalars(statement).all()
+    except SQLAlchemyError:
+        raise HTTPException(status_code=500, detail='Projects could not be retrieved.') from None
 
 
 @router.post('', response_model=ProjectResponse, status_code=status.HTTP_201_CREATED)
 def create_project(project_data: ProjectCreate, db: Session = Depends(get_db)):
-    project = Project(**project_data.model_dump())
-    db.add(project)
-    db.commit()
-    db.refresh(project)
+    try:
+        project = Project(**project_data.model_dump())
+        db.add(project)
+        db.commit()
+        db.refresh(project)
+        return project
+    except SQLAlchemyError:
+        db.rollback()
+        raise HTTPException(status_code=500, detail='The project could not be created.') from None
+
+
+@router.get('/{project_id}', response_model=ProjectResponse)
+def get_project(project_id: int, db: Session = Depends(get_db)):
+    try:
+        project = db.get(Project, project_id)
+    except SQLAlchemyError:
+        raise HTTPException(status_code=500, detail='The project could not be retrieved.') from None
+    if project is None:
+        raise HTTPException(status_code=404, detail='Project not found.')
     return project
+
+
+@router.put('/{project_id}', response_model=ProjectResponse)
+def replace_project(project_id: int, project_data: ProjectUpdate, db: Session = Depends(get_db)):
+    try:
+        project = db.get(Project, project_id)
+        if project is None:
+            raise HTTPException(status_code=404, detail='Project not found.')
+        project.name = project_data.name
+        project.description = project_data.description
+        db.commit()
+        db.refresh(project)
+        return project
+    except HTTPException:
+        raise
+    except SQLAlchemyError:
+        db.rollback()
+        raise HTTPException(status_code=500, detail='The project could not be updated.') from None
+
+
+@router.patch('/{project_id}', response_model=ProjectResponse)
+def patch_project(project_id: int, project_data: ProjectPatch, db: Session = Depends(get_db)):
+    try:
+        project = db.get(Project, project_id)
+        if project is None:
+            raise HTTPException(status_code=404, detail='Project not found.')
+        for field, value in project_data.model_dump(exclude_unset=True).items():
+            setattr(project, field, value)
+        db.commit()
+        db.refresh(project)
+        return project
+    except HTTPException:
+        raise
+    except SQLAlchemyError:
+        db.rollback()
+        raise HTTPException(status_code=500, detail='The project could not be updated.') from None
+
+
+@router.delete('/{project_id}', status_code=status.HTTP_204_NO_CONTENT)
+def delete_project(project_id: int, db: Session = Depends(get_db)):
+    try:
+        project = db.get(Project, project_id)
+        if project is None:
+            raise HTTPException(status_code=404, detail='Project not found.')
+        db.delete(project)
+        db.commit()
+    except HTTPException:
+        raise
+    except SQLAlchemyError:
+        db.rollback()
+        raise HTTPException(status_code=500, detail='The project could not be deleted.') from None
 
 
 @router.post('/analyze')

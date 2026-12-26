@@ -13,6 +13,60 @@ class ProjectCreate(BaseModel):
     name: str = Field(min_length=1, max_length=120)
     description: str | None = Field(default=None, max_length=500)
 
+    @field_validator('name')
+    @classmethod
+    def name_must_not_be_whitespace(cls, value: str) -> str:
+        if not value.strip():
+            raise ValueError('Project name must not be empty.')
+        return value.strip()
+
+    @field_validator('description')
+    @classmethod
+    def description_must_not_be_whitespace(cls, value: str | None) -> str | None:
+        return value.strip() if value and value.strip() else None
+
+
+class ProjectUpdate(BaseModel):
+    name: str = Field(min_length=1, max_length=120)
+    description: str | None = Field(default=None, max_length=500)
+
+    @field_validator('name')
+    @classmethod
+    def name_must_not_be_whitespace(cls, value: str) -> str:
+        if not value.strip():
+            raise ValueError('Project name must not be empty.')
+        return value.strip()
+
+    @field_validator('description')
+    @classmethod
+    def description_must_not_be_whitespace(cls, value: str | None) -> str | None:
+        return value.strip() if value and value.strip() else None
+
+
+class ProjectPatch(BaseModel):
+    name: str | None = Field(default=None, min_length=1, max_length=120)
+    description: str | None = Field(default=None, max_length=500)
+
+    @field_validator('name')
+    @classmethod
+    def name_must_not_be_whitespace(cls, value: str | None) -> str | None:
+        if value is not None:
+            if not value.strip():
+                raise ValueError('Project name must not be empty.')
+            return value.strip()
+        return value
+
+    @field_validator('description')
+    @classmethod
+    def description_must_not_be_whitespace(cls, value: str | None) -> str | None:
+        return value.strip() if value and value.strip() else None
+
+    @model_validator(mode='after')
+    def at_least_one_field_must_be_provided(self):
+        if not self.model_fields_set:
+            raise ValueError('At least one field must be provided.')
+        return self
+
 
 class ProjectResponse(BaseModel):
     model_config = ConfigDict(from_attributes=True)

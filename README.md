@@ -1,113 +1,222 @@
-# ProjectMentor – Dockerized Application
+# ProjectMentor
 
-ProjectMentor is an AI-powered project review and interview preparation platform.
+ProjectMentor is an AI-powered project review, architecture analysis, improvement and interview preparation platform. Users create projects, upload ZIP archives, inspect evidence-backed findings, and ask project-specific questions using retrieval and Groq.
 
-## Technology Stack
+## Problem and objectives
 
-- **Frontend:** React, Vite
-- **Backend:** Python, FastAPI
-- **Database:** MySQL 8.0
-- **Containerization:** Docker and Docker Compose
-- **AI Integration:** Groq API and embedding services
+Students and developers often receive source repositories without a clear explanation of architecture, technologies, quality risks or interview relevance. ProjectMentor turns a source archive into an explorable project analysis and provides grounded, project-specific assistance.
 
-## Prerequisites
+Objectives:
+- preserve source code as evidence without executing it;
+- provide project CRUD and persistent project context;
+- detect technologies and architecture;
+- support retrieval-augmented project questions;
+- provide repeatable direct-local and Docker execution.
 
-Install the following before running the application:
+## Main features
 
-- Git
-- Docker Desktop
-- Docker Compose (included with Docker Desktop)
+- Project create, list, view, replace, patch and delete
+- Safe ZIP upload with size and path-traversal protection
+- Technology and source-code analysis
+- Architecture, review and improvement views
+- AI interview questions and project-specific assistant
+- Embedding generation and retrieval
+- Groq integration when configured
+- Loading, validation and API error states
 
-No separate Python, Node.js, or MySQL installation is required.
+## Technology stack
 
-## Setup Instructions
+React 19, Vite, Tailwind CSS, FastAPI, SQLAlchemy, PyMySQL, MySQL 8, Docker Compose, Nginx, Groq, sentence-transformers/OpenAI-compatible embeddings.
 
-### 1. Clone the repository
+## Three-tier architecture
 
-Clone the ProjectMentor GitHub repository and open its folder in PowerShell.
+```text
+Browser (React)
+    |
+    | REST /api
+    v
+FastAPI (validation, business logic, AI/RAG)
+    |
+    | SQLAlchemy
+    v
+MySQL (projects, analyses, embeddings)
+```
 
-### 2. Configure environment variables
+The frontend never connects directly to MySQL. In Docker, the browser calls relative `/api` paths; Nginx proxies `/api` to the `backend` service.
 
-Create the root environment file:
+## Database design
+
+- `projects`: project metadata
+- `project_analyses`: one analysis per project
+- `project_chunk_embeddings`: reusable source chunks and vectors
+
+Both child tables use `projects.id` foreign keys with `ON DELETE CASCADE`. SQLAlchemy relationships also cascade deletes.
+
+Initialize Docker MySQL with `database/init.sql`. SQLAlchemy also calls `create_all` for application startup.
+
+## Direct local execution on Windows
+
+Install Python 3.12+, Node.js 20+ and MySQL 8.0 locally.
+
+Create the database:
+
+```sql
+CREATE DATABASE projectmentor CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
+CREATE USER 'projectmentor'@'localhost' IDENTIFIED BY 'change-me';
+GRANT ALL PRIVILEGES ON projectmentor.* TO 'projectmentor'@'localhost';
+FLUSH PRIVILEGES;
+```
+
+PowerShell:
+
+```powershell
+cd backend
+Copy-Item .env.example .env
+# Edit .env; set DATABASE_URL and optional AI credentials
+python -m venv venv
+.\venv\Scripts\Activate.ps1
+pip install -r requirements.txt
+uvicorn app.main:app --reload --host 127.0.0.1 --port 8000
+```
+
+In a second PowerShell window:
+
+```powershell
+cd frontend
+Copy-Item .env.example .env
+npm install
+npm run dev
+```
+
+Open http://localhost:5173. Swagger is at http://localhost:8000/docs.
+
+## Direct local execution on Linux
+
+```bash
+cd backend
+cp .env.example .env
+python3 -m venv venv
+source venv/bin/activate
+pip install -r requirements.txt
+uvicorn app.main:app --reload --host 127.0.0.1 --port 8000
+```
+
+Second terminal:
+
+```bash
+cd frontend
+cp .env.example .env
+npm install
+npm run dev
+```
+
+Configure MySQL and `DATABASE_URL` as shown above before starting the backend.
+
+## Docker execution
+
+Create root `.env`:
 
 ```powershell
 Copy-Item .env.example .env
 ```
 
-Create the backend environment file:
+Set `MYSQL_ROOT_PASSWORD` and `MYSQL_PASSWORD`. Use the same application password in `MYSQL_PASSWORD`; Compose builds `DATABASE_URL` automatically.
+
+Optional AI credentials go in `backend/.env` copied from `backend/.env.example`.
 
 ```powershell
-Copy-Item backend\.env.example backend\.env
-```
-
-Update the root `.env` with your own database passwords.
-
-Update `backend/.env` with valid Groq and embedding API credentials and model settings for AI features.
-
-### 3. Start the application
-
-Make sure Docker Desktop is running.
-
-Execute:
-
-```powershell
-docker compose up -d --build
-```
-
-Docker Compose will build and start the frontend, backend, and MySQL database containers.
-
-### 4. Access the application
-
-- Frontend: http://localhost:5173
-- Backend: http://localhost:8000
-- Backend health check: http://localhost:8000/api/health
-
-### 5. Check container status
-
-```powershell
+docker compose config
+docker compose build
+docker compose up -d
 docker compose ps
-```
-
-### 6. View application logs
-
-```powershell
 docker compose logs -f
 ```
 
-### 7. Stop the application
+Access:
+- Frontend: http://localhost:5173
+- API: http://localhost:8000
+- Swagger: http://localhost:8000/docs
+- Health: http://localhost:8000/api/health
+
+To stop containers without deleting data:
 
 ```powershell
 docker compose down
 ```
 
-The MySQL database uses a persistent Docker volume, so normal container shutdown and recreation will preserve database data.
+Do not use `docker compose down -v` unless database deletion is intentional.
 
-**Important:** Avoid `docker compose down -v` unless you intentionally want to delete the database volume and its stored data.
+## API documentation
 
-## Docker Architecture
+Additional endpoint reference: [docs/api-documentation.md](docs/api-documentation.md). Interactive OpenAPI documentation is available through `/docs`.
 
-The application runs using three containers:
+Core project endpoints:
 
-1. **Frontend:** React + Vite
-2. **Backend:** FastAPI
-3. **Database:** MySQL 8.0
+| Method | Endpoint | Purpose |
+|---|---|---|
+| POST | `/api/projects` | Create |
+| GET | `/api/projects` | List |
+| GET | `/api/projects/{id}` | Retrieve |
+| PUT | `/api/projects/{id}` | Replace name and description |
+| PATCH | `/api/projects/{id}` | Modify provided fields |
+| DELETE | `/api/projects/{id}` | Delete and cascade children |
 
-Docker Compose manages the containers and their internal network connections.
+## Testing
 
-## Project Structure
+Backend:
+
+```powershell
+cd backend
+python -m unittest discover -s tests -v
+```
+
+Frontend:
+
+```powershell
+cd frontend
+npm run lint
+npm run build
+```
+
+Docker:
+
+```powershell
+docker compose config
+docker compose build
+docker compose up -d
+docker compose ps
+docker compose logs
+```
+
+## Security
+
+- Keep API keys in environment variables; never expose them to React.
+- Keep `.env` files uncommitted.
+- ZIP uploads are limited to 50 MB.
+- ZIP entries are checked for traversal and link targets.
+- Uploaded source is analyzed statically and is never executed.
+- CORS is restricted to `FRONTEND_ORIGIN`.
+- Pydantic validates request sizes and required fields.
+
+## Troubleshooting
+
+- **Database connection refused:** verify MySQL is running and `DATABASE_URL` host/user/password are correct.
+- **Port already in use:** stop the conflicting process or change the published port.
+- **Docker backend unhealthy:** inspect `docker compose logs backend` and database logs.
+- **Frontend cannot reach API:** in Docker, confirm `/api` proxy; locally, confirm port 8000 and `VITE_API_BASE_URL`.
+- **AI feature unavailable:** configure Groq and embedding credentials. Missing credentials may return a clear provider error.
+
+## Project structure
 
 ```text
 ProjectMentor/
-├── backend/
-│   ├── Dockerfile
-│   ├── .dockerignore
-│   └── app/
-├── frontend/
-│   ├── Dockerfile
-│   ├── .dockerignore
-│   └── src/
-├── .dockerignore
-├── .env.example
+├── backend/app/routes/
+├── backend/app/services/
+├── backend/tests/
+├── database/init.sql
+├── frontend/src/components/
+├── frontend/src/api/
+├── frontend/src/services/
 ├── docker-compose.yml
-└── README.md
+└── docs/
 ```

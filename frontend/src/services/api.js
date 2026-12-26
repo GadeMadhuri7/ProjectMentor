@@ -20,9 +20,13 @@ export async function request(path, options = {}) {
 
   if (!response.ok) {
     const body = await response.json().catch(() => null)
-    throw new Error(body?.detail || 'The request could not be completed.')
+    const detail = Array.isArray(body?.detail)
+      ? body.detail.map((item) => item.msg || item.message).filter(Boolean).join(' ')
+      : body?.detail
+    throw new Error(detail || 'The request could not be completed.')
   }
 
+  if (response.status === 204) return null
   return response.json()
 }
 

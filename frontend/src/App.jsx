@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { createProject, getProjects } from './api/client'
+import { createProject, deleteProject, getProject, getProjects, updateProject } from './api/client'
 import DashboardHeader from './components/DashboardHeader'
 import WorkflowSidebar from './components/WorkflowSidebar'
 import WorkspaceView from './components/WorkspaceView'
@@ -27,6 +27,9 @@ function App() {
   const [description, setDescription] = useState('')
   const [isLoading, setIsLoading] = useState(true)
   const [isSubmitting, setIsSubmitting] = useState(false)
+  const [editingProject, setEditingProject] = useState(null)
+  const [success, setSuccess] = useState('')
+  const [deletingProjectId, setDeletingProjectId] = useState(null)
   const [error, setError] = useState('')
   const [isSidebarOpen, setIsSidebarOpen] = useState(false)
   const [activeStage, setActiveStage] = useState('interview')
@@ -78,17 +81,62 @@ function App() {
     try {
       setIsSubmitting(true)
       setError('')
-      const project = await createProject({
-        name: name.trim(),
-        description: description.trim() || null,
-      })
-      setProjects((currentProjects) => [project, ...currentProjects])
+      const payload = { name: name.trim(), description: description.trim() || null }
+      const project = editingProject
+        ? await updateProject(editingProject.id, payload)
+        : await createProject(payload)
+      setProjects((currentProjects) => editingProject
+        ? currentProjects.map((item) => item.id === project.id ? project : item)
+        : [project, ...currentProjects])
       setName('')
       setDescription('')
+      setEditingProject(null)
+      setSuccess(editingProject ? 'Project updated successfully.' : 'Project created successfully.')
     } catch (requestError) {
       setError(requestError.message)
     } finally {
       setIsSubmitting(false)
+    }
+
+  }
+
+  async function handleView(project) {
+    try {
+      setError('')
+      const details = await getProject(project.id)
+      setSuccess(`${details.name}: ${details.description || 'No description yet.'}`)
+    } catch (requestError) {
+      setError(requestError.message)
+    }
+  }
+
+  function handleEdit(project) {
+    setEditingProject(project)
+    setName(project.name)
+    setDescription(project.description || '')
+    setError('')
+    setSuccess('')
+  }
+
+  function handleCancelEdit() {
+    setEditingProject(null)
+    setName('')
+    setDescription('')
+  }
+
+  async function handleDelete(project) {
+    if (!window.confirm(`Delete "${project.name}"? This will also remove its analysis and embeddings.`)) return
+    try {
+      setDeletingProjectId(project.id)
+      setError('')
+      await deleteProject(project.id)
+      setProjects((currentProjects) => currentProjects.filter((item) => item.id !== project.id))
+      if (editingProject?.id === project.id) handleCancelEdit()
+      setSuccess('Project deleted successfully.')
+    } catch (requestError) {
+      setError(requestError.message)
+    } finally {
+      setDeletingProjectId(null)
     }
   }
 
@@ -183,6 +231,8 @@ function App() {
           stage={activeStage}
           projectManagerProps={{
             description,
+            deletingProjectId,
+            editingProject,
             error,
             isLoading,
             isSubmitting,
@@ -191,6 +241,11 @@ function App() {
             onNameChange: (event) => setName(event.target.value),
             onSubmit: handleSubmit,
             projects,
+            success,
+            onCancelEdit: handleCancelEdit,
+            onDelete: handleDelete,
+            onEdit: handleEdit,
+            onView: handleView,
           }}
         />
       </div>
