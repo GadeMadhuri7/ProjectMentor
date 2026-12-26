@@ -122,7 +122,15 @@ Copy-Item .env.example .env
 
 Set `MYSQL_ROOT_PASSWORD` and `MYSQL_PASSWORD`. Use the same application password in `MYSQL_PASSWORD`; Compose builds `DATABASE_URL` automatically.
 
-Optional AI credentials go in `backend/.env` copied from `backend/.env.example`.
+Copy the backend runtime environment template because Compose uses it for the backend's non-secret settings:
+
+```powershell
+Copy-Item backend\.env.example backend\.env
+```
+
+Set `GROQ_API_KEY` in the root `.env` to a real key created in your Groq account. Compose passes it only to the backend; it is never built into or exposed to the frontend. `GROQ_MODEL` defaults to `openai/gpt-oss-120b`, and `GROQ_API_BASE_URL` defaults to Groq's OpenAI-compatible API endpoint.
+
+Source indexing uses the local `BAAI/bge-small-en-v1.5` embedding model by default. Its model files are downloaded the first time embeddings are generated; no second hosted AI provider key is needed. After uploading and analyzing a ZIP, ProjectMentor automatically indexes its source chunks for assistant retrieval.
 
 ```powershell
 docker compose config
@@ -204,7 +212,9 @@ docker compose logs
 - **Port already in use:** stop the conflicting process or change the published port.
 - **Docker backend unhealthy:** inspect `docker compose logs backend` and database logs.
 - **Frontend cannot reach API:** in Docker, confirm `/api` proxy; locally, confirm port 8000 and `VITE_API_BASE_URL`.
-- **AI feature unavailable:** configure Groq and embedding credentials. Missing credentials may return a clear provider error.
+- **Groq authentication failed:** set a real `GROQ_API_KEY` in the root `.env`, then run `docker compose up -d --force-recreate backend`.
+- **Assistant says there is no indexed evidence:** upload and analyze the project's ZIP archive. Analysis alone is not enough; the source chunks must also be indexed.
+- **Source indexing fails:** check backend logs and ensure the backend container can download the configured local embedding model on first use.
 
 ## Project structure
 

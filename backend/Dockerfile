@@ -7,9 +7,12 @@ RUN addgroup --system projectmentor && adduser --system --ingroup projectmentor 
 COPY requirements.txt ./requirements.txt
 RUN pip install --no-cache-dir --upgrade pip && pip install --no-cache-dir -r requirements.txt
 
+ENV HOME=/home/projectmentor
+ENV HF_HOME=/home/projectmentor/.cache/huggingface
+
 COPY . .
 
-RUN chown -R projectmentor:projectmentor /app
+RUN mkdir -p "$HF_HOME" && chown -R projectmentor:projectmentor /app /home/projectmentor
 USER projectmentor
 
 EXPOSE 8000

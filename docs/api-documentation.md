@@ -84,6 +84,8 @@ Only provided fields are changed:
 | POST | `/api/projects/{id}/ask` | Ask a grounded project question |
 | POST | `/api/projects/{id}/assistant` | Project assistant with conversation |
 
+The assistant returns `409` when the project has no indexed source evidence, `502` when source/question embedding or Groq fails, and `404` when the project does not exist. Groq authentication, model, quota and availability errors are returned as safe, actionable messages; secrets and raw provider response bodies are not returned.
+
 Upload limits:
 - Maximum archive size: 50 MB
 - Filename must end in `.zip`

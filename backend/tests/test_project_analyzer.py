@@ -75,6 +75,7 @@ from app.services.rag_service import (
 )
 from app.services.assistant_service import (
     ASSISTANT_SYSTEM_INSTRUCTION,
+    ProjectEvidenceUnavailableError,
     ask_project_assistant,
 )
 
@@ -960,6 +961,20 @@ class FakeGroqResponse:
 
 
 class GroqServiceTests(unittest.TestCase):
+    def test_public_error_details_are_helpful_but_reject_untrusted_messages(self):
+        from app.services.groq_service import public_groq_error_detail
+
+        self.assertIn(
+            'GROQ_API_KEY',
+            public_groq_error_detail(
+                GroqGenerationError('Groq API key is missing or still a sample value. Set GROQ_API_KEY.')
+            ),
+        )
+        with self.assertLogs('app.services.groq_service', level='WARNING'):
+            detail = public_groq_error_detail(GroqGenerationError('private-token must not be exposed'))
+        self.assertNotIn('private-token', detail)
+        self.assertIn('sanitized backend logs', detail)
+
     def test_request_uses_expected_endpoint_roles_and_context(self):
         response_body = json.dumps({
             'choices': [{'message': {'content': 'Grounded answer.'}}],
@@ -1046,7 +1061,7 @@ class GroqServiceTests(unittest.TestCase):
 
         with patch('app.services.groq_service.urlopen', side_effect=error):
             with self.assertLogs('app.services.groq_service', level='WARNING') as captured:
-                with self.assertRaisesRegex(GroqGenerationError, r'^Groq request failed\.$'):
+                with self.assertRaisesRegex(GroqGenerationError, 'authentication or authorization failed'):
                     provider.complete('system instruction', user_question, source_context)
 
         log_output = '\n'.join(captured.output)
@@ -1079,7 +1094,7 @@ class GroqServiceTests(unittest.TestCase):
 
         with patch('app.services.groq_service.urlopen', side_effect=error):
             with self.assertLogs('app.services.groq_service', level='WARNING') as captured:
-                with self.assertRaisesRegex(GroqGenerationError, r'^Groq request failed\.$'):
+                with self.assertRaisesRegex(GroqGenerationError, 'authentication or authorization failed'):
                     provider.complete('system instruction', user_question, source_context)
 
         self.assertFalse(getattr(error, 'body_was_read', False))
@@ -1088,6 +1103,37 @@ class GroqServiceTests(unittest.TestCase):
         self.assertNotIn('private-token', log_output)
         self.assertNotIn(user_question, log_output)
         self.assertNotIn(source_context, log_output)
+
+    def test_http_errors_explain_model_and_rate_limit_failures_without_provider_bodies(self):
+        provider = GroqChatProvider('private-token', 'fake-model', 'https://groq.example/v1')
+        cases = (
+            (404, 'configured model'),
+            (429, 'rate or quota limit'),
+        )
+        for status_code, expected_message in cases:
+            error = HTTPError(
+                'https://groq.example/v1/chat/completions',
+                status_code,
+                'Provider error',
+                {},
+                BytesIO(b'private provider response'),
+            )
+            with self.subTest(status_code=status_code), patch(
+                'app.services.groq_service.urlopen',
+                side_effect=error,
+            ), self.assertRaisesRegex(GroqGenerationError, expected_message):
+                provider.complete('system', 'question', 'evidence')
+
+    def test_missing_or_sample_groq_configuration_is_rejected_before_network_call(self):
+        with (
+            patch('app.services.groq_service.GROQ_API_KEY', 'your-groq-api-key'),
+            patch('app.services.groq_service.GROQ_MODEL', 'openai/gpt-oss-120b'),
+            patch('app.services.groq_service.urlopen') as urlopen,
+            self.assertRaisesRegex(GroqGenerationError, 'GROQ_API_KEY'),
+        ):
+            from app.services.groq_service import generate_grounded_answer
+            generate_grounded_answer('system', 'question', 'evidence')
+        urlopen.assert_not_called()
 
     def test_http_error_body_read_is_strictly_bounded(self):
         class TrackingHTTPError(HTTPError):
@@ -1340,15 +1386,60 @@ class ProjectAssistantServiceTests(unittest.TestCase):
         self.assertEqual(second['answer'], 'Follow-up answer.')
         self.assertEqual(generate.call_args_list[1].args[3][-1]['content'], first['answer'])
 
+    def test_indexed_evidence_reaches_groq_chat_completion(self):
+        engine = create_engine('sqlite:///:memory:')
+        Base.metadata.create_all(engine)
+        with Session(engine) as db:
+            project = Project(name='indexed mysql project')
+            db.add(project)
+            db.commit()
+            db.refresh(project)
+            chunk = self._chunk(content='SQLAlchemy create_engine reads DATABASE_URL and connects to MySQL.')
+            db.add(ProjectAnalysis(project_id=project.id, analysis_data={'source_chunks': [chunk]}))
+            db.add(ProjectChunkEmbedding(
+                project_id=project.id,
+                source_path=chunk['path'],
+                chunk_index=chunk['chunk_index'],
+                start_line=chunk['start_line'],
+                end_line=chunk['end_line'],
+                provider='test',
+                model='test',
+                dimension=2,
+                vector=[1.0, 0.0],
+            ))
+            db.commit()
+            response_body = json.dumps({
+                'choices': [{'message': {'content': 'SQLAlchemy reads DATABASE_URL and connects to MySQL.'}}],
+            }).encode('utf-8')
+            with (
+                patch('app.services.retrieval_service.generate_embedding', return_value=[1.0, 0.0]),
+                patch('app.services.groq_service.GROQ_API_KEY', 'test-key-not-a-real-credential'),
+                patch('app.services.groq_service.GROQ_MODEL', 'test-model'),
+                patch(
+                    'app.services.groq_service.urlopen',
+                    return_value=FakeGroqResponse(response_body),
+                ) as groq_request,
+            ):
+                result = ask_project_assistant(db, project.id, 'How does it connect to MySQL?')
+
+            request = groq_request.call_args.args[0]
+            payload = json.loads(request.data)
+            self.assertTrue(request.full_url.endswith('/chat/completions'))
+            self.assertIn(chunk['content'], payload['messages'][-1]['content'])
+            self.assertIn('How does it connect to MySQL?', payload['messages'][-1]['content'])
+            self.assertEqual(result['answer'], 'SQLAlchemy reads DATABASE_URL and connects to MySQL.')
+            self.assertEqual(result['evidence'][0]['path'], chunk['path'])
+        engine.dispose()
+
     def test_no_evidence_does_not_call_groq_and_validation_is_repeated_in_service(self):
         with (
             patch('app.services.assistant_service.retrieve_project_chunks', return_value=[]),
             patch('app.services.assistant_service.generate_grounded_answer') as generate,
         ):
-            result = ask_project_assistant(None, 8, 'Question with no indexed evidence')
+            with self.assertRaises(ProjectEvidenceUnavailableError) as error:
+                ask_project_assistant(None, 8, 'Question with no indexed evidence')
         generate.assert_not_called()
-        self.assertIn('insufficient', result['answer'].lower())
-        self.assertEqual(result['evidence'], [])
+        self.assertIn('search index', str(error.exception))
 
         for question in (' ', 'q' * 2001):
             with self.assertRaises(ValueError):
@@ -1423,10 +1514,10 @@ class ProjectAssistantServiceTests(unittest.TestCase):
                 patch('app.services.retrieval_service.generate_embedding') as question_embedding,
                 patch('app.services.assistant_service.generate_grounded_answer') as generate,
             ):
-                result = ask_project_assistant(db, project.id, 'Any configured auth?')
+                with self.assertRaises(ProjectEvidenceUnavailableError):
+                    ask_project_assistant(db, project.id, 'Any configured auth?')
             question_embedding.assert_not_called()
             generate.assert_not_called()
-            self.assertIn('insufficient', result['answer'].lower())
             with self.assertRaises(ProjectNotFoundError):
                 ask_project_assistant(db, 9999, 'question')
         engine.dispose()
@@ -1441,6 +1532,17 @@ class ProjectAssistantServiceTests(unittest.TestCase):
                 assist_with_project(1, request, None)
         self.assertEqual(error.exception.status_code, 502)
         self.assertNotIn('secret-provider-error', str(error.exception.detail))
+
+    def test_missing_index_is_reported_as_conflict_instead_of_success_shaped_fallback(self):
+        request = ProjectAssistantRequest(question='How does this project connect to MySQL?')
+        with patch(
+            'app.routes.projects.ask_project_assistant',
+            side_effect=ProjectEvidenceUnavailableError('No indexed source evidence.'),
+        ):
+            with self.assertRaises(HTTPException) as error:
+                assist_with_project(1, request, None)
+        self.assertEqual(error.exception.status_code, 409)
+        self.assertEqual(error.exception.detail, 'No indexed source evidence.')
 
     def test_unknown_project_returns_not_found(self):
         engine = create_engine('sqlite:///:memory:')

@@ -28,6 +28,11 @@ services:
     environment:
       DATABASE_URL: mysql+pymysql://projectmentor:${MYSQL_PASSWORD}@db:3306/projectmentor
       FRONTEND_ORIGIN: http://localhost:5173
+      GROQ_API_KEY: ${GROQ_API_KEY:-}
+      GROQ_MODEL: ${GROQ_MODEL:-openai/gpt-oss-120b}
+      GROQ_API_BASE_URL: ${GROQ_API_BASE_URL:-https://api.groq.com/openai/v1}
+      EMBEDDING_PROVIDER: ${EMBEDDING_PROVIDER:-local}
+      LOCAL_EMBEDDING_MODEL: ${LOCAL_EMBEDDING_MODEL:-BAAI/bge-small-en-v1.5}
     ports:
       - "8000:8000"
     depends_on:

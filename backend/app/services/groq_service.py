@@ -25,6 +25,32 @@ class GroqGenerationError(Exception):
     pass
 
 
+def public_groq_error_detail(error: GroqGenerationError) -> str:
+    message = str(error)
+    safe_prefixes = (
+        'Groq endpoint must be',
+        'Groq request exceeds',
+        'Conversation exceeds',
+        'Conversation contains',
+        'Groq response exceeded',
+        'Groq returned',
+        'Groq API key is missing',
+        'Groq model is missing',
+        'Groq authentication or authorization failed.',
+        'Groq could not find the configured model.',
+        'Groq rate or quota limit reached.',
+        'Groq is temporarily unavailable.',
+        'Groq rejected the request (HTTP ',
+        'Groq request timed out.',
+        'Could not connect to the Groq API.',
+        'Groq request failed. Check sanitized backend logs',
+    )
+    if message.startswith(safe_prefixes):
+        return message
+    logger.warning('Groq provider returned an unrecognized error message; details omitted')
+    return 'Groq request failed. Check sanitized backend logs for details.'
+
+
 def _groq_error_category(message: str) -> str:
     normalized = message.lower()
     if any(marker in normalized for marker in ('rate limit', 'quota', 'too many requests', 'tpm')):
@@ -50,6 +76,25 @@ def _groq_exception_category(error: Exception) -> str:
     if isinstance(error, json.JSONDecodeError):
         return 'provider returned invalid JSON'
     return 'provider request failed; exception details omitted'
+
+
+def _groq_user_error(status_code: int) -> str:
+    if status_code in (401, 403):
+        return 'Groq authentication or authorization failed. Verify GROQ_API_KEY and model access, then recreate the backend container.'
+    if status_code == 404:
+        return 'Groq could not find the configured model. Verify GROQ_MODEL is available to your account.'
+    if status_code == 429:
+        return 'Groq rate or quota limit reached. Wait and try again, or check your Groq account limits.'
+    if status_code >= 500:
+        return 'Groq is temporarily unavailable. Try again shortly.'
+    return f'Groq rejected the request (HTTP {status_code}). Check the backend logs for a sanitized error category.'
+
+
+def _is_placeholder(value: str) -> bool:
+    normalized = value.strip().lower()
+    return not normalized or any(marker in normalized for marker in (
+        'your_', 'your-', 'replace', 'placeholder', 'insert', 'example', 'change-me', '<',
+    ))
 
 
 class GroqChatProvider:
@@ -137,14 +182,14 @@ class GroqChatProvider:
         except HTTPError as error:
             if error.code == 403:
                 logger.warning('Groq provider HTTP 403: forbidden response')
-                raise GroqGenerationError('Groq request failed.') from None
+                raise GroqGenerationError(_groq_user_error(error.code)) from None
             try:
                 error_body = error.read(MAX_GROQ_ERROR_BODY_BYTES).decode('utf-8', errors='replace')
             except Exception:
                 error_body = ''
             category = _groq_error_category(error_body)
             logger.warning('Groq provider HTTP error status=%s category=%s', error.code, category)
-            raise GroqGenerationError('Groq request failed.') from None
+            raise GroqGenerationError(_groq_user_error(error.code)) from None
         except GroqGenerationError as error:
             category = _groq_error_category(str(error))
             logger.warning('Groq provider failure type=%s category=%s', type(error).__name__, category)
@@ -155,7 +200,11 @@ class GroqChatProvider:
                 type(error).__name__,
                 _groq_exception_category(error),
             )
-            raise GroqGenerationError('Groq request failed.') from None
+            if isinstance(error, TimeoutError):
+                raise GroqGenerationError('Groq request timed out. Try again shortly.') from None
+            if isinstance(error, URLError):
+                raise GroqGenerationError('Could not connect to the Groq API. Check backend network access and try again.') from None
+            raise GroqGenerationError('Groq request failed. Check sanitized backend logs for details.') from None
 
 
 def generate_grounded_answer(
@@ -164,9 +213,16 @@ def generate_grounded_answer(
     context: str,
     conversation: list[dict] | None = None,
 ) -> str:
-    if not GROQ_API_KEY or not GROQ_MODEL:
-        logger.warning('Groq provider configuration failure: API key or model is missing')
-        raise GroqGenerationError('Groq is not configured.')
+    if _is_placeholder(GROQ_API_KEY):
+        logger.warning('Groq provider configuration failure: API key is missing or a placeholder')
+        raise GroqGenerationError(
+            'Groq API key is missing or still a sample value. Set GROQ_API_KEY for the backend and recreate its container.'
+        )
+    if _is_placeholder(GROQ_MODEL):
+        logger.warning('Groq provider configuration failure: model is missing or a placeholder')
+        raise GroqGenerationError(
+            'Groq model is missing or still a sample value. Set GROQ_MODEL for the backend and recreate its container.'
+        )
     return GroqChatProvider(GROQ_API_KEY, GROQ_MODEL, GROQ_API_BASE_URL).complete(
         system_instruction,
         question,

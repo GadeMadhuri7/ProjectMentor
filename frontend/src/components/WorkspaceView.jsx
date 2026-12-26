@@ -8,6 +8,7 @@ import AssistantWorkspace from './AssistantWorkspace'
 function WorkspaceView({
   analysis,
   analysisError,
+  analysisNotice,
   assistantConversation,
   assistantError,
   activeProject,
@@ -35,7 +36,7 @@ function WorkspaceView({
       />
     )
   }
-  if (stage === 'upload') return <UploadWorkspace analysis={analysis} analysisError={analysisError} isAnalyzing={isAnalyzing} onAnalyze={onAnalyze} {...workspaceProps} />
+  if (stage === 'upload') return <UploadWorkspace analysis={analysis} analysisError={analysisError} analysisNotice={analysisNotice} isAnalyzing={isAnalyzing} onAnalyze={onAnalyze} {...workspaceProps} />
   if (stage === 'understand') return <ArchitectureWorkspace analysis={analysis} {...workspaceProps} />
   if (stage === 'review') return <ReviewWorkspace analysis={analysis} {...workspaceProps} />
   if (stage === 'improve') return <ImproveWorkspace analysis={analysis} {...workspaceProps} />

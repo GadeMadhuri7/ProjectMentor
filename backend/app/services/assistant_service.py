@@ -23,6 +23,10 @@ If retrieved evidence is insufficient, say so clearly. Do not fabricate files, f
 Never reveal API keys, credentials, or secrets. Never execute project code.'''
 
 
+class ProjectEvidenceUnavailableError(Exception):
+    pass
+
+
 def ask_project_assistant(
     db: Session,
     project_id: int,
@@ -57,14 +61,16 @@ def ask_project_assistant(
         })
 
     retrieved = retrieve_project_chunks(db, project_id, question, MAX_RAG_CHUNKS)
+    if not retrieved:
+        raise ProjectEvidenceUnavailableError(
+            'No indexed source evidence is available for this project. '
+            'Build its search index from the analyzed project files, then retry.'
+        )
     context, evidence_chunks = build_rag_context(retrieved)
     if not evidence_chunks:
-        return {
-            'project_id': project_id,
-            'question': question,
-            'answer': 'The available project evidence is insufficient to answer this question.',
-            'evidence': [],
-        }
+        raise ProjectEvidenceUnavailableError(
+            'No usable source evidence was retrieved. Reanalyze the project to rebuild its search index.'
+        )
 
     answer = generate_grounded_answer(
         ASSISTANT_SYSTEM_INSTRUCTION,

@@ -18,14 +18,17 @@ from app.schemas import (
     ProjectRetrievalRequest,
     ProjectUpdate,
 )
-from app.services.assistant_service import ask_project_assistant
+from app.services.assistant_service import (
+    ProjectEvidenceUnavailableError,
+    ask_project_assistant,
+)
 from app.services.embedding_service import (
     EmbeddingGenerationError,
     generate_embeddings,
 )
 from app.services.project_analyzer import analyze_project, extract_zip_safely
 from app.services.retrieval_service import ProjectNotFoundError, retrieve_project_chunks
-from app.services.groq_service import GroqGenerationError
+from app.services.groq_service import GroqGenerationError, public_groq_error_detail
 from app.services.rag_service import ask_project
 
 
@@ -232,7 +235,7 @@ def generate_project_embeddings(project_id: int, db: Session = Depends(get_db)):
     except EmbeddingGenerationError:
         raise HTTPException(
             status_code=status.HTTP_502_BAD_GATEWAY,
-            detail='Embeddings could not be generated with the configured provider.',
+            detail='Source embeddings could not be generated. Check the configured embedding provider and backend logs.',
         ) from None
 
     try:
@@ -301,7 +304,7 @@ def retrieve_project_analysis(
     except EmbeddingGenerationError:
         raise HTTPException(
             status_code=status.HTTP_502_BAD_GATEWAY,
-            detail='Question embedding could not be generated with the configured provider.',
+            detail='Question embedding could not be generated. Check the configured embedding provider and backend logs.',
         ) from None
     except SQLAlchemyError:
         raise HTTPException(
@@ -333,10 +336,10 @@ def ask_project_question(
             status_code=status.HTTP_502_BAD_GATEWAY,
             detail='Question embedding could not be generated with the configured provider.',
         ) from None
-    except GroqGenerationError:
+    except GroqGenerationError as error:
         raise HTTPException(
             status_code=status.HTTP_502_BAD_GATEWAY,
-            detail='A grounded project answer could not be generated.',
+            detail=public_groq_error_detail(error),
         ) from None
     except SQLAlchemyError:
         raise HTTPException(
@@ -363,15 +366,20 @@ def assist_with_project(
         )
     except ProjectNotFoundError:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail='Project not found.') from None
+    except ProjectEvidenceUnavailableError as error:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=str(error),
+        ) from None
     except EmbeddingGenerationError:
         raise HTTPException(
             status_code=status.HTTP_502_BAD_GATEWAY,
-            detail='Question embedding could not be generated with the configured provider.',
+            detail='Question embedding could not be generated. Check the configured embedding provider and backend logs.',
         ) from None
-    except GroqGenerationError:
+    except GroqGenerationError as error:
         raise HTTPException(
             status_code=status.HTTP_502_BAD_GATEWAY,
-            detail='A grounded project answer could not be generated.',
+            detail=public_groq_error_detail(error),
         ) from None
     except SQLAlchemyError:
         raise HTTPException(

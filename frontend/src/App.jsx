@@ -3,7 +3,12 @@ import { createProject, deleteProject, getProject, getProjects, updateProject } 
 import DashboardHeader from './components/DashboardHeader'
 import WorkflowSidebar from './components/WorkflowSidebar'
 import WorkspaceView from './components/WorkspaceView'
-import { analyzeProject, askProjectAssistant, checkHealth } from './services/api'
+import {
+  analyzeProject,
+  askProjectAssistant,
+  checkHealth,
+  generateProjectEmbeddings,
+} from './services/api'
 
 function buildAssistantHistory(messages) {
   const history = []
@@ -37,6 +42,7 @@ function App() {
   const [analysis, setAnalysis] = useState(null)
   const [isAnalyzing, setIsAnalyzing] = useState(false)
   const [analysisError, setAnalysisError] = useState('')
+  const [analysisNotice, setAnalysisNotice] = useState('')
   const [assistantSession, setAssistantSession] = useState({
     projectId: null,
     conversation: [],
@@ -149,10 +155,16 @@ function App() {
     try {
       setIsAnalyzing(true)
       setAnalysisError('')
-      setAnalysis(await analyzeProject(file, activeProject.id))
+      setAnalysisNotice('')
+      const result = await analyzeProject(file, activeProject.id)
+      setAnalysis(result)
+      const index = await generateProjectEmbeddings(activeProject.id)
+      setAnalysisNotice(index.embedding_count
+        ? `Analysis complete. Indexed ${index.embedding_count} source chunks for assistant search.`
+        : 'Analysis complete, but no source chunks were available to index.')
       setActiveStage('understand')
     } catch (requestError) {
-      setAnalysisError(requestError.message)
+      setAnalysisError(`Analysis or search indexing failed: ${requestError.message}`)
     } finally {
       setIsAnalyzing(false)
     }
@@ -180,11 +192,11 @@ function App() {
         ],
       }))
       return true
-    } catch {
+    } catch (requestError) {
       setAssistantSession((currentSession) => ({
         projectId: activeProject.id,
         conversation: currentSession.projectId === activeProject.id ? currentSession.conversation : [],
-        error: 'The assistant could not complete that request. Check your connection and try again.',
+        error: requestError.message || 'The assistant could not complete that request.',
       }))
       return false
     } finally {
@@ -219,6 +231,7 @@ function App() {
         <WorkspaceView
           analysis={analysis}
           analysisError={analysisError}
+          analysisNotice={analysisNotice}
           activeProject={activeProject}
           assistantConversation={assistantConversation}
           assistantError={assistantError}

@@ -45,6 +45,12 @@ export function analyzeProject(file, projectId) {
   })
 }
 
+export function generateProjectEmbeddings(projectId) {
+  return request(`/projects/${projectId}/embeddings`, {
+    method: 'POST',
+  })
+}
+
 export function askProjectAssistant(projectId, question, conversation) {
   return request(`/projects/${projectId}/assistant`, {
     method: 'POST',
